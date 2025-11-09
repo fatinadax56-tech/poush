@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Push Notification Debugger</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  </head>
+  <body class="p-4">
+    <div class="container">
+      <h1>🔍 Push Notification Debugger</h1>
+      
+      <div class="alert alert-info">
+        <strong>Quick Test:</strong> This page will help diagnose why notifications aren't showing.
+      </div>
+
+      <div class="card mb-3">
+        <div class="card-header"><strong>Step 1: Check Notification Permission</strong></div>
+        <div class="card-body">
+          <p>Current permission: <strong id="permissionStatus"></strong></p>
+          <button id="requestPermission" class="btn btn-primary">Request Permission</button>
+        </div>
+      </div>
+
+      <div class="card mb-3">
+        <div class="card-header"><strong>Step 2: Test Simple Notification</strong></div>
+        <div class="card-body">
+          <p>This tests browser notifications WITHOUT service worker:</p>
+          <button id="testSimple" class="btn btn-success">Show Simple Notification</button>
+        </div>
+      </div>
+
+      <div class="card mb-3">
+        <div class="card-header"><strong>Step 3: Check Service Worker</strong></div>
+        <div class="card-body">
+          <p>Service Worker Status: <strong id="swStatus">Checking...</strong></p>
+          <p>Registration: <strong id="swReg"></strong></p>
+          <button id="registerSW" class="btn btn-warning">Register Service Worker</button>
+        </div>
+      </div>
+
+      <div class="card mb-3">
+        <div class="card-header"><strong>Step 4: Test Service Worker Notification</strong></div>
+        <div class="card-body">
+          <p>This tests notifications FROM service worker:</p>
+          <button id="testSW" class="btn btn-info">Show SW Notification</button>
+        </div>
+      </div>
+
+      <div class="card mb-3">
+        <div class="card-header"><strong>Step 5: Check Push Subscription</strong></div>
+        <div class="card-body">
+          <p>Subscription Status: <strong id="subStatus">Not checked</strong></p>
+          <pre id="subDetails" style="font-size: 10px; max-height: 200px; overflow: auto;"></pre>
+          <button id="checkSub" class="btn btn-secondary">Check Subscription</button>
+        </div>
+      </div>
+
+      <div class="card mb-3 bg-light">
+        <div class="card-header"><strong>💡 Common Issues & Fixes</strong></div>
+        <div class="card-body">
+          <ul>
+            <li><strong>HTTP vs HTTPS:</strong> Push notifications require HTTPS. For localhost testing:
+              <ul>
+                <li>Chrome: Enable <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code> and add <code>http://127.0.0.1:5000</code></li>
+                <li>Or use ngrok for HTTPS: <code>ngrok http 5000</code></li>
+              </ul>
+            </li>
+            <li><strong>Notification Permission:</strong> Must be "granted" (check Step 1)</li>
+            <li><strong>Do Not Disturb:</strong> Check Windows Focus Assist / Mac Do Not Disturb is OFF</li>
+            <li><strong>Browser Settings:</strong> Chrome Settings → Privacy → Site Settings → Notifications → Allow</li>
+            <li><strong>Service Worker:</strong> Check Chrome DevTools → Application → Service Workers</li>
+          </ul>
+        </div>
+      </div>
+
+      <div id="console" class="mt-4">
+        <h4>Console Log:</h4>
+        <pre id="log" style="background: #f5f5f5; padding: 15px; border-radius: 5px; max-height: 300px; overflow: auto;"></pre>
+      </div>
+    </div>
+
+    <script>
+      const VAPID_PUBLIC_KEY = "{{ vapid_public_key }}";
+      const log = document.getElementById('log');
+      
+      function addLog(msg) {
+        const timestamp = new Date().toLocaleTimeString();
+        log.textContent += `[${timestamp}] ${msg}\n`;
+        console.log(msg);
+      }
+
+      // Step 1: Check permission
+      function updatePermissionStatus() {
+        const status = Notification.permission;
+        document.getElementById('permissionStatus').textContent = status;
+        document.getElementById('permissionStatus').className = 
+          status === 'granted' ? 'text-success' : 
+          status === 'denied' ? 'text-danger' : 'text-warning';
+        addLog(`Notification permission: ${status}`);
+      }
+
+      document.getElementById('requestPermission').addEventListener('click', async () => {
+        addLog('Requesting notification permission...');
+        const permission = await Notification.requestPermission();
+        addLog(`Permission result: ${permission}`);
+        updatePermissionStatus();
+      });
+
+      // Step 2: Simple notification
+      document.getElementById('testSimple').addEventListener('click', () => {
+        if (Notification.permission !== 'granted') {
+          alert('Permission not granted! Click "Request Permission" first.');
+          return;
+        }
+        addLog('Creating simple notification...');
+        const notification = new Notification('Simple Test', {
+          body: 'This is a simple notification test (no service worker)',
+          icon: '/static/icon.png',
+          tag: 'simple-test'
+        });
+        notification.onclick = () => {
+          addLog('Simple notification clicked!');
+          window.focus();
+        };
+        addLog('Simple notification created successfully!');
+      });
+
+      // Step 3: Check service worker
+      async function checkServiceWorker() {
+        if (!('serviceWorker' in navigator)) {
+          document.getElementById('swStatus').textContent = 'NOT SUPPORTED';
+          addLog('ERROR: Service Worker not supported');
+          return null;
+        }
+
+        try {
+          const registration = await navigator.serviceWorker.getRegistration();
+          if (registration) {
+            document.getElementById('swStatus').textContent = 'REGISTERED';
+            document.getElementById('swStatus').className = 'text-success';
+            document.getElementById('swReg').textContent = registration.scope;
+            addLog(`Service Worker registered at: ${registration.scope}`);
+            addLog(`SW state: ${registration.active?.state || 'N/A'}`);
+            return registration;
+          } else {
+            document.getElementById('swStatus').textContent = 'NOT REGISTERED';
+            document.getElementById('swStatus').className = 'text-danger';
+            addLog('Service Worker not registered');
+            return null;
+          }
+        } catch (err) {
+          addLog(`ERROR checking SW: ${err.message}`);
+          return null;
+        }
+      }
+
+      document.getElementById('registerSW').addEventListener('click', async () => {
+        addLog('Registering service worker...');
+        try {
+          const registration = await navigator.serviceWorker.register('/static/sw.js');
+          addLog(`Service Worker registered successfully!`);
+          await checkServiceWorker();
+        } catch (err) {
+          addLog(`ERROR registering SW: ${err.message}`);
+        }
+      });
+
+      // Step 4: Test SW notification
+      document.getElementById('testSW').addEventListener('click', async () => {
+        if (Notification.permission !== 'granted') {
+          alert('Permission not granted!');
+          return;
+        }
+
+        const registration = await checkServiceWorker();
+        if (!registration) {
+          alert('Service Worker not registered! Click "Register Service Worker" first.');
+          return;
+        }
+
+        addLog('Showing notification from Service Worker...');
+        try {
+          await registration.showNotification('SW Test', {
+            body: 'This notification is from the Service Worker!',
+            icon: '/static/icon.png',
+            tag: 'sw-test',
+            data: { url: '/' }
+          });
+          addLog('SW notification shown successfully!');
+        } catch (err) {
+          addLog(`ERROR showing SW notification: ${err.message}`);
+        }
+      });
+
+      // Step 5: Check subscription
+      document.getElementById('checkSub').addEventListener('click', async () => {
+        const registration = await checkServiceWorker();
+        if (!registration) {
+          alert('Service Worker not registered!');
+          return;
+        }
+
+        addLog('Checking push subscription...');
+        try {
+          const subscription = await registration.pushManager.getSubscription();
+          if (subscription) {
+            document.getElementById('subStatus').textContent = 'SUBSCRIBED ✓';
+            document.getElementById('subStatus').className = 'text-success';
+            document.getElementById('subDetails').textContent = JSON.stringify(subscription.toJSON(), null, 2);
+            addLog('Push subscription found!');
+            addLog(`Endpoint: ${subscription.endpoint}`);
+          } else {
+            document.getElementById('subStatus').textContent = 'NOT SUBSCRIBED';
+            document.getElementById('subStatus').className = 'text-danger';
+            addLog('No push subscription found. Visit homepage to subscribe.');
+          }
+        } catch (err) {
+          addLog(`ERROR checking subscription: ${err.message}`);
+        }
+      });
+
+      // Initialize
+      window.addEventListener('load', () => {
+        addLog('=== Push Notification Debugger Started ===');
+        updatePermissionStatus();
+        checkServiceWorker();
+        
+        // Check if notifications are supported
+        if (!('Notification' in window)) {
+          addLog('ERROR: Notifications not supported in this browser');
+        }
+        if (!('serviceWorker' in navigator)) {
+          addLog('ERROR: Service Workers not supported in this browser');
+        }
+        if (!('PushManager' in window)) {
+          addLog('ERROR: Push API not supported in this browser');
+        }
+      });
+    </script>
+  </body>
+</html>
